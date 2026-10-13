@@ -40,12 +40,27 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-backup", action="store_true", help="No crear copia de respaldo del destino")
     parser.add_argument("--backup-dir", default=None, help="Carpeta para la copia de respaldo")
     parser.add_argument("--report", default=None, help="Guardar reporte JSON en esta ruta")
+    parser.add_argument("--gui", action="store_true", help="Abrir la interfaz grafica (ventana)")
     return parser
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:]) if argv is None else list(argv)
+
+    # Sin argumentos (o solo --gui) se abre la ventana: nunca lanza una carga por
+    # accidente; las cargas desde la ventana requieren confirmacion explicita.
+    if not argv or argv == ["--gui"]:
+        from .gui import run_gui
+
+        return run_gui()
+
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.gui:
+        from .gui import run_gui
+
+        return run_gui()
 
     for label, path in [
         ("Service Report", args.service_report),

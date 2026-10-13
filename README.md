@@ -33,6 +33,27 @@ pip install -r requirements.txt
 
 ## Uso
 
+### Interfaz grafica (ventana)
+
+Doble clic en **`ejecutar_ventana.cmd`**, o ejecute:
+
+```
+python -m service_report --gui
+```
+
+Tambien `python -m service_report` sin argumentos abre la ventana (nunca lanza una
+carga por accidente: las cargas requieren confirmacion explicita).
+
+La ventana permite:
+
+- Elegir los tres archivos (viene precargada con las rutas del Escritorio).
+- **Simular carga**: muestra que filas se agregarian sin modificar nada.
+- **Cargar ahora**: pide confirmacion, crea respaldo y escribe solo las filas nuevas.
+- Ver el detalle (conteos, cada fila nueva, respaldo) en el area de texto.
+- Abrir la carpeta de reportes (cada carga real guarda un JSON en `reports/`).
+
+### Linea de comandos
+
 Simulacion (no modifica nada; muestra que se agregaria):
 
 ```
@@ -58,8 +79,10 @@ Opciones utiles:
 | `--backup-dir RUTA` | Carpeta donde dejar el respaldo |
 | `--report RUTA.json` | Guardar reporte JSON con el detalle de filas cargadas |
 | `--rules RUTA` | Archivo de reglas JSON alternativo (por defecto `config/rules.json`) |
+| `--gui` | Abrir la interfaz grafica (ventana) |
 
-Tambien hay accesos directos en Windows: `ejecutar_simulacion.cmd` y `ejecutar_carga.cmd`.
+Tambien hay accesos directos en Windows: `ejecutar_ventana.cmd` (ventana),
+`ejecutar_simulacion.cmd` (simulacion) y `ejecutar_carga.cmd` (carga real por COM).
 
 ### Motores de escritura
 
@@ -193,16 +216,18 @@ ServiceReport/
   config/rules.json         Reglas y tablas de equivalencia editables
   service_report/
     cli.py                  Interfaz de linea de comandos
+    gui.py                  Interfaz grafica (Tkinter, sin dependencias extra)
     sources.py              Lectura de los tres libros
     dedupe.py               Reconocimiento de filas ya cargadas
     normalize.py            Alias, equivalencias, reglas de negocio
     transform.py            Transformacion origen -> fila destino
     planner.py              Plan de carga (nuevas, orden, correlativo)
     writers.py              Motores de escritura (COM y openpyxl)
-    report.py               Resumen por consola y reporte JSON
+    report.py               Resumen por consola/ventana y reporte JSON
     parsing.py              Utilidades de fechas/horas/valores
   tests/                    Pruebas unitarias e integracion
   reports/                  Reportes JSON de cada carga
+  ejecutar_ventana.cmd      Acceso directo a la ventana
   ejecutar_simulacion.cmd   Acceso directo a --dry-run
   ejecutar_carga.cmd        Acceso directo a la carga real (COM)
 ```

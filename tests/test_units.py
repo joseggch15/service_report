@@ -191,3 +191,50 @@ class TestTransformFT:
         assert row.cells["S"] == 1
         assert row.cells["U"] == datetime.time(8, 5)
         assert row.cells["V"] is None
+
+
+class TestSummary:
+    def _plan(self, new_rows):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            counts={
+                "service_report_total": 251,
+                "service_report_ya_cargados": 251 - len(new_rows),
+                "service_report_nuevos": len(new_rows),
+                "fuel_tag_total": 136,
+                "fuel_tag_ya_cargados": 136,
+                "fuel_tag_nuevos": 0,
+                "filas_nuevas_total": len(new_rows),
+            },
+            new_rows=new_rows,
+            start_row=1634,
+            destination_sheet="2024-2025",
+            warnings=[],
+            first_job_card=1770,
+        )
+
+    def test_summary_dry_run(self):
+        from service_report.report import summary_lines
+        from service_report.transform import NewRow
+
+        row = NewRow(
+            origin="SR",
+            source_code="SRN-1",
+            source_row=5,
+            date=datetime.date(2026, 5, 5),
+            sort_time=datetime.time(8, 0),
+            cells={"C": 1770, "Q": "prueba"},
+        )
+        text = "\n".join(summary_lines(self._plan([row]), None, dry_run=True))
+        assert "Filas nuevas   : 1" in text
+        assert "MODO SIMULACION" in text
+        assert "SRN-1" in text
+        assert "1770" in text
+
+    def test_summary_no_rows(self):
+        from service_report.report import summary_lines
+
+        text = "\n".join(summary_lines(self._plan([]), None, dry_run=False))
+        assert "Filas nuevas   : 0" in text
+        assert "no se modifico" not in text

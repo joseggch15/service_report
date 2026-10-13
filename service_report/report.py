@@ -56,47 +56,62 @@ def plan_to_dict(plan: Plan, write_result: Optional[WriteResult] = None) -> dict
     return data
 
 
-def print_summary(plan: Plan, write_result: Optional[WriteResult], dry_run: bool) -> None:
+def summary_lines(plan: Plan, write_result: Optional[WriteResult], dry_run: bool) -> list:
+    """Resumen legible de la carga (consola o interfaz grafica)."""
     counts = plan.counts
-    print("=" * 72)
-    print("CARGA AUTOMATICA DE FORMULARIOS - HOJA 2024-2025 (N-F-029)")
-    print("=" * 72)
-    print(f"Service Report : {counts['service_report_total']} registros "
-          f"({counts['service_report_ya_cargados']} ya cargados, {counts['service_report_nuevos']} nuevos)")
-    print(f"Fuel Tag Log   : {counts['fuel_tag_total']} registros "
-          f"({counts['fuel_tag_ya_cargados']} ya cargados, {counts['fuel_tag_nuevos']} nuevos)")
-    print(f"Filas nuevas   : {counts['filas_nuevas_total']}")
+    lines = []
+    lines.append("=" * 72)
+    lines.append("CARGA AUTOMATICA DE FORMULARIOS - HOJA 2024-2025 (N-F-029)")
+    lines.append("=" * 72)
+    lines.append(
+        f"Service Report : {counts['service_report_total']} registros "
+        f"({counts['service_report_ya_cargados']} ya cargados, {counts['service_report_nuevos']} nuevos)"
+    )
+    lines.append(
+        f"Fuel Tag Log   : {counts['fuel_tag_total']} registros "
+        f"({counts['fuel_tag_ya_cargados']} ya cargados, {counts['fuel_tag_nuevos']} nuevos)"
+    )
+    lines.append(f"Filas nuevas   : {counts['filas_nuevas_total']}")
     if plan.new_rows:
         first = plan.new_rows[0].cells.get("C")
         last = plan.new_rows[-1].cells.get("C")
-        print(f"JOB CARD NUMBER: {first} a {last} (ordenadas por fecha y hora)")
-        print(f"Se escriben en las filas {plan.start_row} a "
-              f"{plan.start_row + len(plan.new_rows) - 1} de la hoja '{plan.destination_sheet}'")
+        lines.append(f"JOB CARD NUMBER: {first} a {last} (ordenadas por fecha y hora)")
+        lines.append(
+            f"Se escriben en las filas {plan.start_row} a "
+            f"{plan.start_row + len(plan.new_rows) - 1} de la hoja '{plan.destination_sheet}'"
+        )
     if dry_run:
-        print("MODO SIMULACION (--dry-run): no se modifico ningun archivo.")
+        lines.append("MODO SIMULACION (--dry-run): no se modifico ningun archivo.")
     elif write_result is not None:
-        print(f"Motor de escritura: {write_result.engine}")
+        lines.append(f"Motor de escritura: {write_result.engine}")
         if write_result.backup_path:
-            print(f"Respaldo: {write_result.backup_path}")
-        print(f"Filas escritas: {write_result.rows_written}")
+            lines.append(f"Respaldo: {write_result.backup_path}")
+        lines.append(f"Filas escritas: {write_result.rows_written}")
     if plan.warnings:
-        print("-" * 72)
-        print("Advertencias:")
+        lines.append("-" * 72)
+        lines.append("Advertencias:")
         for warning in plan.warnings:
-            print(f"  - {warning}")
+            lines.append(f"  - {warning}")
     if write_result is not None and write_result.warnings:
         for warning in write_result.warnings:
-            print(f"  - {warning}")
+            lines.append(f"  - {warning}")
     if plan.new_rows:
-        print("-" * 72)
-        print(f"{'Origen':<6} {'Codigo':<9} {'Fecha':<11} {'Hora':<6} {'C':<6} Descripcion")
+        lines.append("-" * 72)
+        lines.append(f"{'Origen':<6} {'Codigo':<9} {'Fecha':<11} {'Hora':<6} {'C':<6} Descripcion")
         for row in plan.new_rows:
             date_txt = row.date.strftime("%d/%m/%Y") if row.date else "?"
             time_txt = row.sort_time.strftime("%H:%M") if row.sort_time else "     "
             desc = str(row.cells.get("Q") or row.cells.get("R") or "")
-            print(f"{row.origin:<6} {row.source_code:<9} {date_txt:<11} {time_txt:<6} "
-                  f"{str(row.cells.get('C')):<6} {desc[:46]}")
-    print("=" * 72)
+            lines.append(
+                f"{row.origin:<6} {row.source_code:<9} {date_txt:<11} {time_txt:<6} "
+                f"{str(row.cells.get('C')):<6} {desc[:46]}"
+            )
+    lines.append("=" * 72)
+    return lines
+
+
+def print_summary(plan: Plan, write_result: Optional[WriteResult], dry_run: bool) -> None:
+    print("\n".join(summary_lines(plan, write_result, dry_run)))
 
 
 def save_json_report(plan: Plan, write_result: Optional[WriteResult], path) -> Path:
