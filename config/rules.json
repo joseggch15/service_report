@@ -1,0 +1,83 @@
+{
+  "_comentario": "Reglas de transformacion configurables. Ver README.md para el detalle de cada regla.",
+  "fuentes": {
+    "fila_cabecera_origen": 4,
+    "fila_inicio_datos_origen": 5
+  },
+  "destino": {
+    "hoja": "2024-2025",
+    "tabla": "Table35",
+    "columna_primera": "A",
+    "columna_ultima": "AC",
+    "fila_cabecera": 1
+  },
+  "tipo": {
+    "_comentario": "TYPE: Occurrance que empieza con TAG... o es PRODUCT DELIVERY => FMS; todo lo demas => MAINTENANCE",
+    "reglas": [
+      {"tipo_regla": "prefijo", "valor": "TAG", "resultado": "FMS"},
+      {"tipo_regla": "exacto", "valor": "PRODUCT DELIVERY", "resultado": "FMS"}
+    ],
+    "por_defecto": "MAINTENANCE"
+  },
+  "equivalencias_ubicacion": {
+    "_comentario": "SITE / LOCATION NAME: se copia Location con estas equivalencias.",
+    "MINE MAINTENANCE": "WORKSHOP AREA",
+    "BIGTOP": "MINE SERVICES"
+  },
+  "equivalencias_departamento": {
+    "_comentario": "NEWMONT DEPARTMENT: se copia Department con estas equivalencias. MINE MAINTENANCE y CAMPS se derivaron de la evidencia; el resto queda configurable.",
+    "SCM": "NPI - WAREHOUSE",
+    "SUSTAINING CAPEX": "TSF-PROJECTS",
+    "MINE MAINTENANCE": "NPI - MINE MAINTENANCE",
+    "CAMPS": "NPI - CAMPS"
+  },
+  "unificacion_service_type": {
+    "_comentario": "SERVICE TYPE / TASK GROUP: estas Ocurrencias se unifican.",
+    "FMS CONFIGURATION": "FMS CONFIGURATION, CALIBRATION, GENERAL CHECK",
+    "CALIBRATION": "FMS CONFIGURATION, CALIBRATION, GENERAL CHECK"
+  },
+  "alias_tecnicos": {
+    "_comentario": "Normalizacion de nombres de tecnicos (clave en minusculas). Se usa para Service Report (Technician) y Fuel Tag Log (Installed By).",
+    "miguel venegas": "Miguel Venegas",
+    "radi rouchon": "Rouchon Radi",
+    "radi rouvhon": "Rouchon Radi",
+    "radirouchon": "Rouchon Radi",
+    "rouchon radi": "Rouchon Radi",
+    "jaico rouchon": "Rouchon Radi",
+    "andres murcia": "Andres Murcia",
+    "andres murcia rivera": "Andres Murcia",
+    "andres felipe murcia": "Andres Murcia",
+    "andres felipe murcia rivera": "Andres Murcia",
+    "troeno jay": "TROENO JAY",
+    "trono jay": "TRONO JAY",
+    "jay troenopawiro": "Jay Troenopawiro",
+    "tjitrodipo clifton": "Clifton Tjitrodipo",
+    "clifton tjitrodipo": "Clifton Tjitrodipo",
+    "tony": "Tony Rios",
+    "tony rios": "Tony Rios",
+    "steven dipokromo": "Steven Dipokromo",
+    "wensley kertodimedjo": "Wensley Kertodimedjo",
+    "jader torres": "Jader Torres"
+  },
+  "fuel_tag_log": {
+    "_comentario": "Mapeo del formulario Fuel Tag Log (derivado de la evidencia del destino).",
+    "service_type": "TAG INSTALLATION/UPDATE/REMOVAL/REPLACEMENT",
+    "ubicacion_por_defecto": null,
+    "departamento_por_defecto": null
+  },
+  "formulas": {
+    "A": "=TEXT(B{r},\"[$-en-US]mmm-yy;@\")",
+    "W": "=V{r}-U{r}"
+  },
+  "formatos": {
+    "B": "dd/mm/yy",
+    "C": "0",
+    "U": "h:mm",
+    "V": "h:mm",
+    "W": "h:mm"
+  },
+  "opciones": {
+    "backup_por_defecto": true,
+    "ordenar_nuevas_por_fecha_hora": true
+  }
+}
