@@ -29,6 +29,7 @@ def plan_to_dict(plan: Plan, write_result: Optional[WriteResult] = None) -> dict
                 "descripcion": row.cells.get("Q"),
                 "equipo_serie": row.cells.get("R") if row.origin == "FT" else None,
                 "serie": row.cells.get("Q") if row.origin == "FT" else None,
+                "numero_reporte": row.cells.get("Y"),
                 "advertencias": row.warnings,
             }
         )
@@ -71,6 +72,15 @@ def summary_lines(plan: Plan, write_result: Optional[WriteResult], dry_run: bool
         f"Fuel Tag Log   : {counts['fuel_tag_total']} registros "
         f"({counts['fuel_tag_ya_cargados']} ya cargados, {counts['fuel_tag_nuevos']} nuevos)"
     )
+    lines.append(
+        f"Calibration Report: {counts.get('calibration_total', 0)} registros "
+        f"({counts.get('calibration_ya_cargados', 0)} ya cargados, "
+        f"{counts.get('calibration_nuevos', 0)} nuevos)"
+    )
+    if counts.get("calibration_duplicados_origen", 0):
+        lines.append(
+            f"Calibration duplicados en origen: {counts['calibration_duplicados_origen']} omitidos"
+        )
     lines.append(f"Filas nuevas   : {counts['filas_nuevas_total']}")
     if plan.new_rows:
         first = plan.new_rows[0].cells.get("C")

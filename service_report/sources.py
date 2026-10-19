@@ -1,10 +1,13 @@
-"""Lectura de los tres libros de Excel (dos fuentes y el destino)."""
+"""Lectura por cabeceras de formularios CSV/Excel y del libro destino."""
 
 from __future__ import annotations
 
+import csv
 import datetime
+import io
 import warnings
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 import openpyxl
@@ -67,6 +70,26 @@ class FuelTagRecord:
 
 
 @dataclass
+class CalibrationRecord:
+    excel_row: int
+    submission_code: str
+    date: Optional[datetime.date]
+    date_raw: object
+    start: Optional[datetime.time]
+    flow_computer: Optional[str]
+    meter_id: Optional[str]
+    lead: Optional[str]
+    technicians: Optional[str]
+    description: Optional[str]
+    location: Optional[str]
+    supervisor: Optional[str]
+    fms_reading: object
+    prover_reading: object
+    k_factor: object
+    condition: Optional[str]
+
+
+@dataclass
 class DestinationRow:
     excel_row: int
     raw_b: object
@@ -78,6 +101,9 @@ class DestinationRow:
     q_value: object  # ADDITIONAL DESCRIPTION (serial para filas del Fuel Tag Log)
     r_value: object  # DESCRIPTION OF WORK CARRIED OUT (equipo para filas FT)
     job_card: object
+    task_group: Optional[str] = None
+    service_type: Optional[str] = None
+    report_number: Optional[str] = None
 
 
 @dataclass
@@ -92,60 +118,129 @@ class DestinationSheet:
     rows: list[DestinationRow]
 
 
-def _iter_data_rows(ws, first_data_row: int = FIRST_DATA_ROW):
-    for row in range(first_data_row, ws.max_row + 1):
-        yield row
+def _header_key(value) -> str:
+    """Compara cabeceras sin depender de mayusculas ni espacios exteriores."""
+    return " ".join(str(clean_text(value) or "").split()).casefold()
+
+
+def _mapped_rows(rows, required_headers, label, any_header_prefixes=()):
+    """Entrega (fila de origen, valores por cabecera), omitiendo el preambulo."""
+    headers = None
+    required = {_header_key(value): value for value in required_headers}
+    for row_number, values in rows:
+        if headers is None:
+            candidate = [_header_key(value) for value in values]
+            if "submission code" not in candidate:
+                continue
+            populated = [value for value in candidate if value]
+            if len(populated) != len(set(populated)):
+                raise ValueError(f"{label}: hay cabeceras duplicadas en la fila {row_number}.")
+            missing = [display for key, display in required.items() if key not in candidate]
+            if any_header_prefixes and not any(
+                header.startswith(any_header_prefixes) for header in candidate
+            ):
+                missing.append("Meter Id (Tfl0848/Tfl0846/Tfl0847/Lfo L2/Lfo L3)")
+            if missing:
+                raise ValueError(
+                    f"{label}: faltan cabeceras requeridas: {', '.join(missing)}. "
+                    "Verifique que selecciono el formulario correcto."
+                )
+            headers = candidate
+            continue
+        if len(values) > len(headers) and any(clean_text(v) is not None for v in values[len(headers):]):
+            raise ValueError(f"{label}: la fila {row_number} tiene mas valores que cabeceras.")
+        mapped = {header: values[index] if index < len(values) else None
+                  for index, header in enumerate(headers) if header}
+        if clean_text(mapped.get("submission code")) is not None:
+            yield row_number, mapped
+    if headers is None:
+        raise ValueError(f"{label}: no se encontro la cabecera 'Submission Code'.")
+
+
+def _csv_rows(path):
+    raw = Path(path).read_bytes()
+    try:
+        content = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        content = raw.decode("cp1252")
+    # Buscar la cabecera en vez de confiar en Sniffer: los titulos del reporte
+    # pueden contener comas aunque el separador real sea punto y coma o tab.
+    for delimiter in (",", ";", "\t"):
+        rows = []
+        reader = csv.reader(io.StringIO(content, newline=""), delimiter=delimiter, strict=True)
+        try:
+            next_line = 1
+            for values in reader:
+                rows.append((next_line, values))
+                next_line = reader.line_num + 1
+        except csv.Error:
+            continue
+        if any("submission code" in [_header_key(v) for v in values] for _, values in rows):
+            return rows
+    raise ValueError(
+        f"{path}: no se encontro la cabecera 'Submission Code' en un CSV "
+        "separado por coma, punto y coma o tabulador."
+    )
+
+
+def _read_source_rows(path, required_headers, sheet_title="Form Submissions", any_header_prefixes=()):
+    """Helper comun para las tres fuentes; mantiene el numero de fila original."""
+    if Path(path).suffix.casefold() in {".csv", ".tsv"}:
+        return list(_mapped_rows(_csv_rows(path), required_headers, str(path), any_header_prefixes))
+    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    try:
+        if sheet_title not in wb.sheetnames:
+            raise ValueError(f"{path}: no se encontro la hoja '{sheet_title}'.")
+        ws = wb[sheet_title]
+        return list(_mapped_rows(enumerate(ws.iter_rows(values_only=True), 1), required_headers,
+                                 f"{path} ({sheet_title})", any_header_prefixes))
+    finally:
+        wb.close()
 
 
 def read_service_report(path) -> list[ServiceReportRecord]:
-    """Lee la hoja 'Form Submissions' y la hoja 'Detailed part description' del Service Report."""
-    wb = openpyxl.load_workbook(path, data_only=True)
-    try:
-        ws = wb["Form Submissions"]
-        records: list[ServiceReportRecord] = []
-        for row in _iter_data_rows(ws):
-            code = clean_text(ws.cell(row=row, column=2).value)  # B Submission Code
-            if code is None:
-                continue
-            records.append(
-                ServiceReportRecord(
-                    excel_row=row,
-                    submission_code=str(code),
-                    date=parse_date_text(ws.cell(row=row, column=24).value),  # X Date
-                    date_raw=ws.cell(row=row, column=24).value,
-                    start=parse_time_text(ws.cell(row=row, column=22).value),  # V Service Start
-                    finish=parse_time_text(ws.cell(row=row, column=23).value),  # W Service Conclusion
-                    customer=clean_text(ws.cell(row=row, column=19).value),  # S Customer
-                    department=clean_text(ws.cell(row=row, column=20).value),  # T Department
-                    location=clean_text(ws.cell(row=row, column=21).value),  # U Location
-                    occurrence=clean_text(ws.cell(row=row, column=25).value),  # Y Occurrance
-                    occurrence_description=clean_text(ws.cell(row=row, column=26).value),  # Z
-                    detailed_description=clean_text_multiline(ws.cell(row=row, column=27).value),  # AA
-                    technician=clean_text(ws.cell(row=row, column=34).value),  # AH Technician
-                    supervisor=clean_text(ws.cell(row=row, column=35).value),  # AI Supervisor
-                    condition=clean_text(ws.cell(row=row, column=8).value),  # H Condition
-                )
-            )
-
-        records_by_code = {r.submission_code: r for r in records}
-
-        if "Detailed part description" in wb.sheetnames:
-            wparts = wb["Detailed part description"]
-            for row in _iter_data_rows(wparts):
-                code = clean_text(wparts.cell(row=row, column=2).value)  # B Submission Code
-                if code is None:
-                    continue
-                record = records_by_code.get(str(code))
-                if record is not None:
-                    record.parts.append(
-                        (
-                            clean_text(wparts.cell(row=row, column=5).value),  # E Quantity
-                            clean_text(wparts.cell(row=row, column=7).value),  # G Part Number
-                        )
-                    )
-        return records
-    finally:
-        wb.close()
+    """Lee Service Report por cabeceras, incluyendo su hoja de partes en Excel."""
+    source_rows = _read_source_rows(path, (
+        "Submission Code", "Date", "Service Start", "Service Conclusion", "Occurrance",
+    ))
+    records = []
+    for row, values in source_rows:
+        records.append(ServiceReportRecord(
+            excel_row=row,
+            submission_code=str(clean_text(values["submission code"])),
+            date=parse_date_text(values.get("date")),
+            date_raw=values.get("date"),
+            start=parse_time_text(values.get("service start")),
+            finish=parse_time_text(values.get("service conclusion")),
+            customer=clean_text(values.get("customer")),
+            department=clean_text(values.get("department")),
+            location=clean_text(values.get("location")),
+            occurrence=clean_text(values.get("occurrance")),
+            occurrence_description=clean_text(values.get("ocurrence description")),
+            detailed_description=clean_text_multiline(values.get("detailed service description")),
+            technician=clean_text(values.get("technician")),
+            supervisor=clean_text(values.get("supervisor")),
+            condition=clean_text(values.get("condition")),
+        ))
+    # Un CSV contiene una sola tabla: no interpretar las columnas agregadas de
+    # partes como si fueran una hoja detallada ni fabricar registros de partes.
+    if Path(path).suffix.casefold() not in {".csv", ".tsv"}:
+        wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+        try:
+            if "Detailed part description" in wb.sheetnames:
+                records_by_code = {r.submission_code: r for r in records}
+                ws = wb["Detailed part description"]
+                parts_rows = _mapped_rows(enumerate(ws.iter_rows(values_only=True), 1),
+                                          ("Submission Code", "Quantity", "Part Number"),
+                                          f"{path} (Detailed part description)")
+                for _, values in parts_rows:
+                    record = records_by_code.get(str(clean_text(values["submission code"])))
+                    if record is not None:
+                        record.parts.append((clean_text(values.get("quantity")),
+                                             clean_text(values.get("part number"))))
+        finally:
+            wb.close()
+    return records
 
 
 def _split_datetime(value):
@@ -156,44 +251,81 @@ def _split_datetime(value):
         return value, None
     if isinstance(value, str):
         date_part = parse_date_text(value)
-        time_part = None
-        if " " in value:
-            time_part = parse_time_text(value.split(" ", 1)[1])
+        parts = value.strip().split(maxsplit=1)
+        time_part = parse_time_text(parts[1]) if len(parts) > 1 else None
         return date_part, time_part
     return None, None
 
 
 def read_fuel_tag_log(path) -> list[FuelTagRecord]:
-    """Lee la hoja 'Form Submissions' del Fuel Tag Log."""
-    wb = openpyxl.load_workbook(path, data_only=True)
-    try:
-        ws = wb["Form Submissions"]
-        records: list[FuelTagRecord] = []
-        for row in _iter_data_rows(ws):
-            code = clean_text(ws.cell(row=row, column=2).value)
-            if code is None:
-                continue
-            dt = ws.cell(row=row, column=19).value  # S Installation Date And Time
-            install_date, install_time = _split_datetime(dt)
-            records.append(
-                FuelTagRecord(
-                    excel_row=row,
-                    submission_code=str(code),
-                    install_date=install_date,
-                    install_time=install_time,
-                    equipment_id=clean_text(ws.cell(row=row, column=20).value),  # T Equipment Id
-                    equipment_model=clean_text(ws.cell(row=row, column=21).value),  # U Equipment Model
-                    tag_serial=clean_text(ws.cell(row=row, column=23).value),  # W Tag Serial Number
-                    installation_type=clean_text(ws.cell(row=row, column=25).value),  # Y Type Of Installtion
-                    n_tags=clean_text(ws.cell(row=row, column=26).value),  # Z #Tags
-                    supervisor=clean_text(ws.cell(row=row, column=30).value),  # AD Supervisor
-                    company=clean_text(ws.cell(row=row, column=31).value),  # AE Company
-                    installed_by=clean_text(ws.cell(row=row, column=34).value),  # AH Installed By
-                )
+    """Lee Fuel Tag Log de CSV o de la hoja 'Form Submissions'."""
+    records = []
+    source_rows = _read_source_rows(path, (
+        "Submission Code", "Installation Date And Time", "Equipment Id", "Tag Serial Number",
+    ))
+    for row, values in source_rows:
+        install_date, install_time = _split_datetime(values.get("installation date and time"))
+        records.append(FuelTagRecord(
+            excel_row=row,
+            submission_code=str(clean_text(values["submission code"])),
+            install_date=install_date,
+            install_time=install_time,
+            equipment_id=clean_text(values.get("equipment id")),
+            equipment_model=clean_text(values.get("equipment model")),
+            tag_serial=clean_text(values.get("tag serial number")),
+            installation_type=clean_text(values.get("type of installtion")),
+            n_tags=clean_text(values.get("#tags")),
+            supervisor=clean_text(values.get("supervisor")),
+            company=clean_text(values.get("company")),
+            installed_by=clean_text(values.get("installed by")),
+        ))
+    return records
+
+
+_METER_HEADERS = tuple(_header_key(value) for value in (
+    "Meter Id (Tfl0848)", "Meter Id (Tfl0846)", "Meter Id (Tfl0847)",
+    "Meter Id (Lfo L2)", "Meter Id (Lfo L3)",
+))
+
+
+def read_calibration_report(path) -> list[CalibrationRecord]:
+    """Lee Calibration Report usando exclusivamente la fecha de calibracion."""
+    source_rows = _read_source_rows(path, (
+        "Submission Code", "Flow Computer", "Date & Time Of Calibration", "Calibration Description",
+    ), any_header_prefixes=_METER_HEADERS)
+    records = []
+    for row, values in source_rows:
+        meter_columns = [key for key in values if key.startswith(_METER_HEADERS)]
+        if not meter_columns:
+            raise ValueError(f"{path}: falta una cabecera Meter Id reconocida.")
+        meter_values = [clean_text(values[key]) for key in meter_columns]
+        meter_values = [value for value in meter_values if value is not None]
+        if len({str(value).casefold() for value in meter_values}) > 1:
+            raise ValueError(
+                f"{path}: la fila {row} tiene varios Meter Id distintos: "
+                f"{', '.join(str(value) for value in meter_values)}."
             )
-        return records
-    finally:
-        wb.close()
+        date_raw = values.get("date & time of calibration")
+        calibration_date, calibration_time = _split_datetime(date_raw)
+        records.append(CalibrationRecord(
+            excel_row=row,
+            submission_code=str(clean_text(values["submission code"])),
+            date=calibration_date,
+            date_raw=date_raw,
+            start=calibration_time,
+            flow_computer=clean_text(values.get("flow computer")),
+            meter_id=meter_values[0] if meter_values else None,
+            lead=clean_text(values.get("technician or lead")),
+            technicians=clean_text(values.get("technicians")),
+            description=clean_text_multiline(values.get("calibration description")),
+            location=clean_text(values.get("location")),
+            supervisor=clean_text(values.get("supervisor")),
+            fms_reading=clean_text(values.get("calibration table - fms reading")),
+            prover_reading=clean_text(values.get("calibration table - prover reading")),
+            k_factor=clean_text(values.get("calibration table - k-factor")),
+            condition=clean_text(values.get("condition")),
+        ))
+    return records
 
 
 def read_destination(path, sheet_title="2024-2025", table_name="Table35") -> DestinationSheet:
@@ -224,6 +356,9 @@ def read_destination(path, sheet_title="2024-2025", table_name="Table35") -> Des
                     q_value=clean_text(values[16]),  # Q
                     r_value=clean_text(values[17]),  # R
                     job_card=values[2],
+                    task_group=clean_text(values[15]),  # P
+                    service_type=clean_text(values[14]),  # O
+                    report_number=clean_text(values[24]),  # Y
                 )
             )
         table_ref_str = None

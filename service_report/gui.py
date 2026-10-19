@@ -29,11 +29,26 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DESKTOP = Path.home() / "Desktop"
 DEFAULT_SERVICE_REPORT = DESKTOP / "service_report_newmont_submissions.xlsx"
 DEFAULT_FUEL_TAG_LOG = DESKTOP / "newmont_ops_-_fuel_tag_log_form_submissions.xlsx"
+DEFAULT_CALIBRATION_REPORT = next(
+    (
+        directory / f"calibration_report_submissions{suffix}"
+        for directory in (DESKTOP, Path.home() / "Downloads")
+        for suffix in (".csv", ".xlsx")
+        if (directory / f"calibration_report_submissions{suffix}").is_file()
+    ),
+    None,
+)
 DEFAULT_DESTINATION = DESKTOP / "N-F-029 Maintenance, Tag and KPI Log.xlsx"
 RULES_PATH = PROJECT_ROOT / "config" / "rules.json"
 REPORTS_DIR = PROJECT_ROOT / "reports"
 
-XLSX_FILTER = [("Libros de Excel", "*.xlsx"), ("Todos los archivos", "*.*")]
+XLSX_FILTER = [("Libros de Excel", "*.xlsx")]
+SOURCE_FILTER = [
+    ("Exportaciones CSV o Excel", "*.csv *.xlsx"),
+    ("Archivos CSV", "*.csv"),
+    ("Libros de Excel", "*.xlsx"),
+    ("Todos los archivos", "*.*"),
+]
 
 
 class CargaApp(Tk):
@@ -45,6 +60,7 @@ class CargaApp(Tk):
 
         self.sr_var = StringVar(value=str(DEFAULT_SERVICE_REPORT))
         self.ft_var = StringVar(value=str(DEFAULT_FUEL_TAG_LOG))
+        self.cr_var = StringVar(value=str(DEFAULT_CALIBRATION_REPORT) if DEFAULT_CALIBRATION_REPORT else "")
         self.dest_var = StringVar(value=str(DEFAULT_DESTINATION))
         self.engine_var = StringVar(value="com")
         self.backup_var = BooleanVar(value=True)
@@ -77,7 +93,7 @@ class CargaApp(Tk):
         ttk.Label(
             container,
             text=(
-                "Lee las exportaciones Service Report y Fuel Tag Log, reconoce lo ya "
+                "Lee Service Report, Fuel Tag Log y Calibration Report (opcional), reconoce lo ya "
                 "registrado y agrega solo las filas nuevas a la tabla del destino."
             ),
             foreground="#444444",
@@ -88,7 +104,8 @@ class CargaApp(Tk):
         files.pack(fill="x")
         self._file_row(files, 0, "Service Report:", self.sr_var, DEFAULT_SERVICE_REPORT)
         self._file_row(files, 1, "Fuel Tag Log:", self.ft_var, DEFAULT_FUEL_TAG_LOG)
-        self._file_row(files, 2, "Destino (N-F-029):", self.dest_var, DEFAULT_DESTINATION)
+        self._file_row(files, 2, "Calibration Report (opcional):", self.cr_var, DEFAULT_CALIBRATION_REPORT)
+        self._file_row(files, 3, "Destino (N-F-029):", self.dest_var, DEFAULT_DESTINATION, XLSX_FILTER)
 
         options = ttk.LabelFrame(container, text="Opciones", padding=10)
         options.pack(fill="x", pady=(8, 0))
@@ -133,27 +150,27 @@ class CargaApp(Tk):
         self.log = ScrolledText(log_frame, height=18, wrap="none", font=("Consolas", 9))
         self.log.pack(fill="both", expand=True)
 
-    def _file_row(self, parent, row, label, variable, default_path):
+    def _file_row(self, parent, row, label, variable, default_path, filetypes=SOURCE_FILTER):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
         entry = ttk.Entry(parent, textvariable=variable, width=78)
         entry.grid(row=row, column=1, sticky="we", padx=(6, 6), pady=2)
         ttk.Button(
             parent,
             text="Examinar...",
-            command=lambda: self._browse(variable, default_path),
+            command=lambda: self._browse(variable, default_path, filetypes),
         ).grid(row=row, column=2, sticky="e", pady=2)
         parent.columnconfigure(1, weight=1)
 
     # ------------------------------------------------------------------
     # Acciones
     # ------------------------------------------------------------------
-    def _browse(self, variable: StringVar, default_path: Path):
-        initial = Path(variable.get() or default_path)
+    def _browse(self, variable: StringVar, default_path: Path | None, filetypes=SOURCE_FILTER):
+        initial = Path(variable.get() or default_path or DESKTOP / "calibration_report_submissions.csv")
         filename = filedialog.askopenfilename(
-            title="Seleccionar archivo de Excel",
+            title="Seleccionar archivo de origen" if filetypes == SOURCE_FILTER else "Seleccionar libro destino",
             initialdir=str(initial.parent if initial.parent.exists() else DESKTOP),
             initialfile=initial.name,
-            filetypes=XLSX_FILTER,
+            filetypes=filetypes,
         )
         if filename:
             variable.set(filename)
@@ -170,7 +187,7 @@ class CargaApp(Tk):
     def _on_load(self):
         if not messagebox.askokcancel(
             "Confirmar carga",
-            "Se agregaran al destino SOLO las filas nuevas de ambos formularios.\n\n"
+            "Se agregaran al destino SOLO las filas nuevas de los formularios seleccionados.\n\n"
             "Se creara una copia de respaldo si la opcion esta marcada.\n\n"
             "¿Desea continuar?",
         ):
@@ -184,8 +201,12 @@ class CargaApp(Tk):
         if self._busy:
             return
         paths = [Path(self.sr_var.get()), Path(self.ft_var.get()), Path(self.dest_var.get())]
-        for label, path in zip(["Service Report", "Fuel Tag Log", "Destino"], paths):
-            if not path.exists():
+        calibration_path = Path(self.cr_var.get().strip()) if self.cr_var.get().strip() else None
+        inputs = list(zip(["Service Report", "Fuel Tag Log", "Destino"], paths))
+        if calibration_path is not None:
+            inputs.append(("Calibration Report", calibration_path))
+        for label, path in inputs:
+            if not path.is_file():
                 messagebox.showerror("Archivo no encontrado", f"No existe el {label}:\n{path}")
                 return
 
@@ -194,7 +215,7 @@ class CargaApp(Tk):
         self.btn_load.state(["disabled"])
         self.progress.start(12)
         self.status_var.set(
-            "Simulando carga..." if dry_run else "Leyendo libros y preparando la carga..."
+            "Simulando carga..." if dry_run else "Leyendo archivos y preparando la carga..."
         )
         self._append_log("=" * 72)
         self._append_log(
@@ -204,14 +225,18 @@ class CargaApp(Tk):
 
         worker = threading.Thread(
             target=self._work,
-            args=(paths[0], paths[1], paths[2], dry_run),
+            args=(paths[0], paths[1], paths[2], dry_run, calibration_path),
             daemon=True,
         )
         worker.start()
 
-    def _work(self, sr_path: Path, ft_path: Path, dest_path: Path, dry_run: bool):
+    def _work(self, sr_path: Path, ft_path: Path, dest_path: Path, dry_run: bool,
+              calibration_path: Path | None = None):
         try:
-            plan = build_plan(sr_path, ft_path, dest_path, rules_path=RULES_PATH)
+            plan = build_plan(
+                sr_path, ft_path, dest_path, rules_path=RULES_PATH,
+                calibration_report_path=calibration_path,
+            )
             write_result = None
             if not dry_run and plan.new_rows:
                 write_result = write_plan(

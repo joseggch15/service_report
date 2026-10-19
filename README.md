@@ -1,6 +1,7 @@
 # Carga automatica de formularios a la hoja 2024-2025 (N-F-029)
 
-Software en Python que lee las exportaciones **Service Report** y **Fuel Tag Log**,
+Software en Python que lee las exportaciones **Service Report**, **Fuel Tag Log** y
+**Calibration Report** (opcional),
 las transforma al formato del libro `N-F-029 Maintenance, Tag and KPI Log.xlsx` y
 **agrega solamente las filas nuevas** a la tabla `Table35` de la hoja `2024-2025`,
 sin tocar lo ya registrado.
@@ -46,7 +47,11 @@ carga por accidente: las cargas requieren confirmacion explicita).
 
 La ventana permite:
 
-- Elegir los tres archivos (viene precargada con las rutas del Escritorio).
+- Elegir Service Report, Fuel Tag Log y el libro destino (rutas iniciales del Escritorio).
+- Agregar **Calibration Report** en su campo opcional. Busca automaticamente
+  `calibration_report_submissions.csv` o `.xlsx` en el Escritorio y Descargas;
+  si no existe, el campo queda vacio. Puede vaciarlo para cargar solo las otras dos fuentes.
+- Seleccionar exportaciones `.csv` o `.xlsx`; el destino sigue siendo `.xlsx`.
 - **Simular carga**: muestra que filas se agregarian sin modificar nada.
 - **Cargar ahora**: pide confirmacion, crea respaldo y escribe solo las filas nuevas.
 - Ver el detalle (conteos, cada fila nueva, respaldo) en el area de texto.
@@ -66,12 +71,22 @@ Carga real (crea respaldo automatico y escribe con Excel via COM):
 python -m service_report --engine com
 ```
 
+Simulacion incluyendo el CSV de calibracion:
+
+```
+python -m service_report --dry-run --calibration-report "C:\Users\usuario\Downloads\calibration_report_submissions.csv"
+```
+
+El resumen y el reporte JSON incluyen los registros de calibracion, los ya
+cargados y los nuevos. Las filas de calibracion se identifican con el origen `CR`.
+
 Opciones utiles:
 
 | Opcion | Descripcion |
 |---|---|
 | `--service-report RUTA` | Ruta del export Service Report (por defecto el del Escritorio) |
 | `--fuel-tag-log RUTA` | Ruta del export Fuel Tag Log (por defecto el del Escritorio) |
+| `--calibration-report RUTA` | Export Calibration Report opcional (`.csv` o `.xlsx`); busca uno existente en Escritorio/Descargas |
 | `--destination RUTA` | Ruta del libro N-F-029 (por defecto el del Escritorio) |
 | `--engine auto\|com\|openpyxl` | Motor de escritura (`auto` usa COM si esta disponible) |
 | `--dry-run` | Simula la carga sin modificar el destino |
@@ -97,11 +112,15 @@ Tambien hay accesos directos en Windows: `ejecutar_ventana.cmd` (ventana),
 
 ### Lectura
 
-- Los dos archivos de origen son `.xlsx`, con titulo y fecha de generacion en las
-  filas 1-2; la cabecera esta en la **fila 4** y los datos desde la **fila 5**.
+- Las tres fuentes aceptan `.csv` y `.xlsx`. En CSV, la fila de cabecera contiene
+  `Submission Code` y puede ser la primera fila o aparecer despues de un titulo.
+  En la exportacion XLSX, el titulo y la fecha de generacion ocupan las filas 1-2;
+  la cabecera esta en la **fila 4** y los datos desde la **fila 5**.
 - Service Report: hoja `Form Submissions` + hoja `Detailed part description`
   (se une por `Submission Code`; 122 filas de partes para 108 envios).
 - Fuel Tag Log: hoja `Form Submissions`.
+- Calibration Report: hoja `Form Submissions` en XLSX, o CSV de
+  `calibration_report_submissions`.
 - La hoja oculta `_ChartData` se ignora.
 - Si existen copias con prefijo numerico (`1791899152703...`), son identicas a las
   originales: no las use como entrada.
@@ -113,8 +132,15 @@ Tambien hay accesos directos en Windows: `ejecutar_ventana.cmd` (ventana),
   identicos en el origen consumen 8 filas del destino.
 - **Fuel Tag Log**: se empareja por **numero de serie de la etiqueta** (columna `Q`
   del destino); como respaldo, por **equipo + fecha** (columna `R` + fecha `B`).
+- **Calibration Report**: reconoce primero el codigo `CR-*` guardado en
+  `REPORT NUMBER` (`Y`). Para las calibraciones historicas sin codigo, usa
+  **medidor MER + fecha + hora**; en LFO tambien reconoce **lane/flujo + fecha +
+  hora**, cuando el registro antiguo no incluye el identificador MER.
+  Los envios repetidos con igual fecha, hora, medidor y contenido se omiten y se
+  informan por separado. Si esa identidad tiene lecturas o descripciones distintas,
+  la carga se detiene para revisar los envios sin perder informacion.
 - Las filas que no encuentran pareja se consideran nuevas. Con los datos actuales:
-  28 de Service Report y 7 de Fuel Tag Log.
+  28 de Service Report y 7 de Fuel Tag Log en la primera carga documentada.
 
 ### Mapeo Service Report -> hoja 2024-2025
 
@@ -172,6 +198,33 @@ que ya provenian de ese formulario (septiembre-octubre 2026) con su origen:
 
 Todo esto es configurable en `config/rules.json` (seccion `fuel_tag_log`).
 
+### Mapeo Calibration Report -> hoja 2024-2025
+
+El mapeo se derivo de las calibraciones existentes en el libro N-F-029. El CSV
+`calibration_report_submissions` se incorpora a la misma secuencia de JOB CARD,
+ordenada por fecha y hora junto con Service Report y Fuel Tag Log.
+
+| Col. | Destino | Regla |
+|---|---|---|
+| A | Date | Formula mensual, igual que las otras fuentes |
+| B | TASK COMPLETION DATE2 | Fecha de `Date & Time Of Calibration` |
+| C | JOB CARD NUMBER | Siguiente correlativo compartido por las tres fuentes |
+| D | TYPE | `MAINTENANCE` |
+| E | SITE / LOCATION NAME | `LFO AREA` o `WORKSHOP AREA`, segun el lugar de calibracion |
+| H | Supervisor | `Technician Or Lead`; si falta, `Supervisor` |
+| I-L | Technician 1 a 4 | `Technicians`, separados y normalizados con la tabla de alias |
+| M | NEWMONT DEPARTMENT | LFO: `NPI - WAREHOUSE`; Workshop: `NPI - MINE MAINTENANCE` |
+| O | SERVICE TYPE | `FMS CONFIGURATION, CALIBRATION, GENERAL CHECK` |
+| P | TASK GROUP | `CALIBRATION` |
+| Q | ADDITIONAL DESCRIPTION | Flow computer e identificador del medidor, conservando referencias que permiten reconocerlo |
+| R | DESCRIPTION OF WORK CARRIED OUT | `Calibration Description` completa y lecturas originales FMS/Prover/K-factor |
+| U | TASK START TIME | Hora de `Date & Time Of Calibration` |
+| Y | REPORT NUMBER | `Submission Code` (`CR-*`) para trazabilidad y reconocimiento en cargas posteriores |
+
+F, G, N, S, T, V, W y X quedan vacias. El formulario no proporciona hora de fin
+ni duracion, y su estado `DONE` no confirma por si solo que el equipo haya sido
+calibrado. El resto de columnas sin un dato de origen tambien queda vacio.
+
 ## Decisiones tomadas (donde el documento esta incompleto)
 
 El documento de requerimientos referencia "decision 1, 4 y 5" y una seccion de mapeo
@@ -202,6 +255,8 @@ python -m pytest
 ```
 
 - Pruebas unitarias: parseo de fechas/horas, reglas de negocio, transformaciones.
+- Calibracion y formatos: lectura CSV/XLSX por cabeceras, textos multilinea,
+  duplicados y conflictos, reconocimiento historico, mapeo y segunda carga sin duplicar.
 - Prueba de integracion: sobre copias de los tres libros reales en un directorio
   temporal (nunca toca los originales). Verifica 28 + 7 nuevos, numeracion
   1770-1804, escritura, ampliacion de tabla, contenido celda por celda e
@@ -217,7 +272,7 @@ ServiceReport/
   service_report/
     cli.py                  Interfaz de linea de comandos
     gui.py                  Interfaz grafica (Tkinter, sin dependencias extra)
-    sources.py              Lectura de los tres libros
+    sources.py              Lectura de exportaciones CSV/XLSX y libro destino
     dedupe.py               Reconocimiento de filas ya cargadas
     normalize.py            Alias, equivalencias, reglas de negocio
     transform.py            Transformacion origen -> fila destino
@@ -238,6 +293,7 @@ ServiceReport/
 - Cada carga real deja un respaldo con fecha/hora junto al libro (o en `--backup-dir`).
 - Si termina la carga y en Excel las columnas `A` y `W` no muestran nada, presione
   `F9` (recalcular): las formulas quedan escritas y Excel las evalua al abrir.
+  En Calibration Report, `W` queda vacia porque no existe hora final.
 - Las filas nuevas quedan dentro de la tabla (se amplia su rango). Las validaciones
   de datos existentes (listas en P/Q) siguen cubriendo las filas registradas; si
   desea dropdowns tambien en las filas nuevas, arrastre el formato de una fila valida.

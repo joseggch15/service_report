@@ -6,14 +6,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from .dedupe import match_fuel_tag_log, match_service_report
+from .dedupe import match_calibration_report, match_fuel_tag_log, match_service_report
 from .normalize import Rules, load_rules
 from .sources import (
     read_destination,
+    read_calibration_report,
     read_fuel_tag_log,
     read_service_report,
 )
-from .transform import NewRow, transform_fuel_tag_log, transform_service_report
+from .transform import (
+    NewRow, transform_calibration_report, transform_fuel_tag_log, transform_service_report,
+)
 
 
 @dataclass
@@ -37,6 +40,7 @@ def build_plan(
     rules_path=None,
     sheet_title=None,
     table_name=None,
+    calibration_report_path=None,
 ) -> Plan:
     rules = load_rules(rules_path)
     sheet_title = sheet_title or rules.get("destino", "hoja", default="2024-2025")
@@ -44,10 +48,12 @@ def build_plan(
 
     sr_records = read_service_report(service_report_path)
     ft_records = read_fuel_tag_log(fuel_tag_log_path)
+    cr_records = read_calibration_report(calibration_report_path) if calibration_report_path else []
     destination = read_destination(destination_path, sheet_title=sheet_title, table_name=table_name)
 
     sr_match = match_service_report(sr_records, destination)
     ft_match = match_fuel_tag_log(ft_records, destination)
+    cr_match = match_calibration_report(cr_records, destination)
 
     new_rows: list[NewRow] = []
     warnings: list[str] = []
@@ -59,6 +65,15 @@ def build_plan(
         row = transform_fuel_tag_log(record, rules)
         warnings.extend(row.warnings)
         new_rows.append(row)
+    for record in cr_match.new:
+        row = transform_calibration_report(record, rules)
+        warnings.extend(row.warnings)
+        new_rows.append(row)
+    for record in cr_match.duplicates:
+        warnings.append(
+            f"Calibration {record.submission_code}: envio duplicado de la misma "
+            "fecha, hora y medidor; se omite"
+        )
 
     if rules.get("opciones", "ordenar_nuevas_por_fecha_hora", default=True):
         new_rows.sort(key=lambda r: r.sort_key)
@@ -74,6 +89,10 @@ def build_plan(
         "fuel_tag_total": len(ft_records),
         "fuel_tag_ya_cargados": len(ft_match.loaded),
         "fuel_tag_nuevos": len(ft_match.new),
+        "calibration_total": len(cr_records),
+        "calibration_ya_cargados": len(cr_match.loaded),
+        "calibration_nuevos": len(cr_match.new),
+        "calibration_duplicados_origen": len(cr_match.duplicates),
         "filas_nuevas_total": len(new_rows),
     }
     return Plan(

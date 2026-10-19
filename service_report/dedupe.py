@@ -13,10 +13,11 @@ ignoran y los registros sobrantes del origen se consideran nuevos.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .sources import DestinationSheet, FuelTagRecord, ServiceReportRecord
+from .sources import CalibrationRecord, DestinationSheet, FuelTagRecord, ServiceReportRecord
 
 
 def _norm(value) -> Optional[str]:
@@ -30,6 +31,74 @@ def _norm(value) -> Optional[str]:
 class MatchResult:
     loaded: list = field(default_factory=list)
     new: list = field(default_factory=list)
+    duplicates: list = field(default_factory=list)
+
+
+def _meter_identity(text):
+    """Codigo estable del medidor y alias historico LFO (sin codigo MER)."""
+    text = str(text or "").upper()
+    codes = re.findall(r"\bMER\.\d+\.\d+\.\d+\b", text)
+    lane = re.search(r"\bLANE\s*(\d+)\b", text)
+    flow = re.search(r"\b(HIGH|MEDIUM|LOW)[\s-]*FLOW\b", text)
+    alias = f"LFO:{lane.group(1)}:{flow.group(1)}" if lane and flow else None
+    return set(codes), alias
+
+
+def match_calibration_report(
+    records: list[CalibrationRecord], destination: DestinationSheet,
+) -> MatchResult:
+    """Reconoce codigos CR guardados o fecha/hora/medidor en el historico.
+
+    La misma calibracion puede tener varios envios; no consume multiplicidad.
+    Una fila agregada de varios medidores u otra tarea no es una coincidencia.
+    """
+    report_codes = set()
+    meter_keys = set()
+    legacy_keys = set()
+    for row in destination.rows:
+        if _norm(row.report_number):
+            report_codes.add(_norm(row.report_number))
+        if _norm(row.task_group) != "CALIBRATION":
+            continue
+        codes, alias = _meter_identity(f"{row.q_value or ''} {row.r_value or ''}")
+        if len(codes) == 1:
+            meter_keys.add((row.date, row.start_minutes, next(iter(codes))))
+        elif not codes and alias:
+            legacy_keys.add((row.date, row.start_minutes, alias))
+
+    result = MatchResult()
+    seen = {}
+    for record in records:
+        codes, alias = _meter_identity(record.meter_id)
+        meter = next(iter(codes)) if len(codes) == 1 else _norm(record.meter_id)
+        start = (record.start.hour * 60 + record.start.minute) if record.start else None
+        key = (record.date, start, meter)
+        # Datos incompletos nunca se emparejan por una clave de valores vacios.
+        valid = record.date is not None and start is not None and meter is not None
+        payload = tuple(_norm(value) for value in (
+            record.start, record.flow_computer, record.lead, record.technicians,
+            record.description, record.location, record.supervisor,
+            record.fms_reading, record.prover_reading, record.k_factor, record.condition,
+        ))
+        if valid and key in seen and seen[key][1] != payload:
+            raise ValueError(
+                f"Calibration {seen[key][0]} y {record.submission_code}: misma fecha, "
+                "hora y medidor con datos diferentes. Revise los envios antes de cargar."
+            )
+        loaded = _norm(record.submission_code) in report_codes
+        if valid:
+            loaded = loaded or key in meter_keys or (
+                alias is not None and (record.date, start, alias) in legacy_keys
+            )
+        if loaded:
+            result.loaded.append(record)
+        elif valid and key in seen:
+            result.duplicates.append(record)
+        else:
+            result.new.append(record)
+        if valid:
+            seen[key] = (record.submission_code, payload)
+    return result
 
 
 def match_service_report(

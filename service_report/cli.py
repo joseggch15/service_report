@@ -13,6 +13,15 @@ from .writers import write_plan
 DESKTOP = Path.home() / "Desktop"
 DEFAULT_SERVICE_REPORT = DESKTOP / "service_report_newmont_submissions.xlsx"
 DEFAULT_FUEL_TAG_LOG = DESKTOP / "newmont_ops_-_fuel_tag_log_form_submissions.xlsx"
+DEFAULT_CALIBRATION_REPORT = next(
+    (
+        directory / f"calibration_report_submissions{suffix}"
+        for directory in (DESKTOP, Path.home() / "Downloads")
+        for suffix in (".csv", ".xlsx")
+        if (directory / f"calibration_report_submissions{suffix}").is_file()
+    ),
+    None,
+)
 DEFAULT_DESTINATION = DESKTOP / "N-F-029 Maintenance, Tag and KPI Log.xlsx"
 
 
@@ -20,14 +29,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="service_report",
         description=(
-            "Lee las exportaciones Service Report y Fuel Tag Log y agrega solo las "
+            "Lee las exportaciones Service Report, Fuel Tag Log y Calibration Report y agrega solo las "
             "filas nuevas a la tabla de la hoja 2024-2025 del libro N-F-029."
         ),
     )
     parser.add_argument("--service-report", default=str(DEFAULT_SERVICE_REPORT),
-                        help="Ruta de service_report_newmont_submissions.xlsx")
+                        help="Ruta del export Service Report (.csv o .xlsx)")
     parser.add_argument("--fuel-tag-log", default=str(DEFAULT_FUEL_TAG_LOG),
-                        help="Ruta de newmont_ops_-_fuel_tag_log_form_submissions.xlsx")
+                        help="Ruta del export Fuel Tag Log (.csv o .xlsx)")
+    parser.add_argument(
+        "--calibration-report",
+        default=str(DEFAULT_CALIBRATION_REPORT) if DEFAULT_CALIBRATION_REPORT else None,
+        help=("Ruta opcional de calibration_report_submissions (.csv o .xlsx); "
+              "usa el archivo del Escritorio o Descargas si existe"),
+    )
     parser.add_argument("--destination", default=str(DEFAULT_DESTINATION),
                         help="Ruta de N-F-029 Maintenance, Tag and KPI Log.xlsx")
     parser.add_argument("--rules", default=None, help="Archivo de reglas JSON (por defecto config/rules.json)")
@@ -62,12 +77,15 @@ def main(argv=None) -> int:
 
         return run_gui()
 
-    for label, path in [
+    inputs = [
         ("Service Report", args.service_report),
         ("Fuel Tag Log", args.fuel_tag_log),
         ("Destino", args.destination),
-    ]:
-        if not Path(path).exists():
+    ]
+    if args.calibration_report:
+        inputs.append(("Calibration Report", args.calibration_report))
+    for label, path in inputs:
+        if not Path(path).is_file():
             print(f"ERROR: no existe el archivo de {label}: {path}", file=sys.stderr)
             return 1
 
@@ -79,6 +97,7 @@ def main(argv=None) -> int:
             rules_path=args.rules,
             sheet_title=args.sheet,
             table_name=args.table,
+            calibration_report_path=args.calibration_report,
         )
     except Exception as exc:
         print(f"ERROR al analizar los archivos: {exc}", file=sys.stderr)

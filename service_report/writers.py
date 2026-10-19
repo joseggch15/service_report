@@ -138,7 +138,7 @@ def _write_with_com(plan: Plan) -> WriteResult:
         sheet.Range(f"V{first}:V{last}").Value = tuple(v_values)
 
         # Resto de columnas simples (C..T excepto A, U, V)
-        for col in ["C", "D", "E", "H", "I", "J", "K", "L", "M", "O", "P", "Q", "R", "S", "T"]:
+        for col in ["C", "D", "E", "H", "I", "J", "K", "L", "M", "O", "P", "Q", "R", "S", "T", "Y"]:
             values = [(_cell_value(row.cells.get(col)),) for row in rows]
             sheet.Range(f"{col}{first}:{col}{last}").Value = tuple(values)
 
@@ -147,7 +147,10 @@ def _write_with_com(plan: Plan) -> WriteResult:
         formula_w = plan.rules.get("formulas", "W", default="=V{r}-U{r}")
         for index, row_number in enumerate(range(first, last + 1)):
             sheet.Range(f"A{row_number}").Formula = formula_a.format(r=row_number)
-            sheet.Range(f"W{row_number}").Formula = formula_w.format(r=row_number)
+            if "W" in rows[index].cells:
+                sheet.Range(f"W{row_number}").Value = rows[index].cells["W"]
+            else:
+                sheet.Range(f"W{row_number}").Formula = formula_w.format(r=row_number)
 
         # Formatos de numero
         formats = plan.rules.get("formatos", default={}) or {}
@@ -166,6 +169,12 @@ def _write_with_com(plan: Plan) -> WriteResult:
                 table.Resize(sheet.Range(new_table_ref))
             except Exception as exc:  # pragma: no cover - depende de Excel
                 warnings.append(f"No se pudo ampliar la tabla {plan.table_name}: {exc}")
+
+        # Excel puede rellenar automaticamente columnas calculadas al ampliar
+        # una tabla. Calibration no tiene hora final: conservar W vacia.
+        for index, row in enumerate(rows, first):
+            if "W" in row.cells:
+                sheet.Range(f"W{index}").Value = row.cells["W"]
 
         workbook.Save()
         return WriteResult(
@@ -224,7 +233,7 @@ def _write_with_openpyxl(plan: Plan) -> WriteResult:
                 if value is not None:
                     sheet[f"{col}{excel_row}"] = value
             sheet[f"A{excel_row}"] = formula_a.format(r=excel_row)
-            sheet[f"W{excel_row}"] = formula_w.format(r=excel_row)
+            sheet[f"W{excel_row}"] = row.cells.get("W") if "W" in row.cells else formula_w.format(r=excel_row)
 
         formats = plan.rules.get("formatos", default={}) or {}
         for col, fmt in formats.items():

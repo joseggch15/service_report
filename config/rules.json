@@ -65,6 +65,22 @@
     "ubicacion_por_defecto": null,
     "departamento_por_defecto": null
   },
+  "calibration_report": {
+    "_comentario": "Mapeo derivado de calibraciones historicas; no se infiere hora final ni resultado de Condition.",
+    "tipo": "MAINTENANCE",
+    "ubicaciones": {
+      "LFO": "LFO AREA",
+      "LFO AREA": "LFO AREA",
+      "WORKSHOP": "WORKSHOP AREA",
+      "WORKSHOP AREA": "WORKSHOP AREA"
+    },
+    "departamentos": {
+      "LFO": "NPI - WAREHOUSE",
+      "LFO AREA": "NPI - WAREHOUSE",
+      "WORKSHOP": "NPI - MINE MAINTENANCE",
+      "WORKSHOP AREA": "NPI - MINE MAINTENANCE"
+    }
+  },
   "formulas": {
     "A": "=TEXT(B{r},\"[$-en-US]mmm-yy;@\")",
     "W": "=V{r}-U{r}"

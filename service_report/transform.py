@@ -8,7 +8,7 @@ from typing import Optional
 
 from .normalize import Rules
 from .parsing import as_int
-from .sources import FuelTagRecord, ServiceReportRecord
+from .sources import CalibrationRecord, FuelTagRecord, ServiceReportRecord
 
 COLUMNS = [
     "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O",
@@ -20,7 +20,7 @@ COLUMNS = [
 class NewRow:
     """Una fila nueva lista para escribir en el destino."""
 
-    origin: str  # 'SR' | 'FT'
+    origin: str  # 'SR' | 'FT' | 'CR'
     source_code: str
     source_row: int
     date: Optional[datetime.date]
@@ -33,7 +33,7 @@ class NewRow:
         minutes = 24 * 60
         if self.sort_time is not None:
             minutes = self.sort_time.hour * 60 + self.sort_time.minute
-        priority = 0 if self.origin == "SR" else 1
+        priority = {"SR": 0, "FT": 1, "CR": 2}.get(self.origin, 3)
         return (
             self.date or datetime.date.max,
             minutes,
@@ -154,4 +154,69 @@ def transform_fuel_tag_log(record: FuelTagRecord, rules: Rules) -> NewRow:
         sort_time=record.install_time,
         cells=cells,
         warnings=warnings,
+    )
+
+
+def transform_calibration_report(record: CalibrationRecord, rules: Rules) -> NewRow:
+    """Mapeo del Calibration Report basado en las calibraciones historicas."""
+    if record.date is None or record.start is None:
+        raise ValueError(
+            f"Calibration {record.submission_code}, fila {record.excel_row}: "
+            f"Date & Time Of Calibration ilegible ({record.date_raw!r})"
+        )
+    if not record.meter_id:
+        raise ValueError(
+            f"Calibration {record.submission_code}, fila {record.excel_row}: falta Meter Id"
+        )
+    warnings: list[str] = []
+    technicians = _split_technicians(record.technicians, rules, warnings)
+    location = record.location
+    location_map = rules.get("calibration_report", "ubicaciones", default={}) or {}
+    department_map = rules.get("calibration_report", "departamentos", default={}) or {}
+    location_key = str(location or "").strip().upper()
+    mapped_location = location_map.get(location_key, rules.map_location(location))
+    department = department_map.get(location_key)
+    if department is None:
+        warnings.append(
+            f"Calibration {record.submission_code}: ubicacion sin departamento configurado "
+            f"({location!r}); NEWMONT DEPARTMENT queda vacio"
+        )
+    description = []
+    if record.description:
+        description.append(record.description)
+    readings = []
+    for label, value in (
+        ("FMS reading", record.fms_reading),
+        ("Prover reading", record.prover_reading),
+        ("K-factor", record.k_factor),
+    ):
+        if value is not None:
+            readings.append(f"{label}: {value}")
+    if readings:
+        description.append("\n".join(readings))
+    equipment = " - ".join(str(v) for v in (record.flow_computer, record.meter_id) if v)
+    cells = {
+        "B": record.date,
+        "D": rules.get("calibration_report", "tipo", default="MAINTENANCE"),
+        "E": mapped_location,
+        "H": rules.map_technician(record.lead or record.supervisor),
+        "I": technicians[0] if len(technicians) > 0 else None,
+        "J": technicians[1] if len(technicians) > 1 else None,
+        "K": technicians[2] if len(technicians) > 2 else None,
+        "L": technicians[3] if len(technicians) > 3 else None,
+        "M": department,
+        "O": rules.map_service_type("CALIBRATION"),
+        "P": "CALIBRATION",
+        "Q": f"{equipment} Calibration",
+        "R": "\n\n".join(description) or None,
+        "S": None,
+        "T": None,
+        "U": record.start,
+        "V": None,
+        "W": None,  # El formulario no registra hora final ni duracion.
+        "Y": record.submission_code,
+    }
+    return NewRow(
+        origin="CR", source_code=record.submission_code, source_row=record.excel_row,
+        date=record.date, sort_time=record.start, cells=cells, warnings=warnings,
     )
